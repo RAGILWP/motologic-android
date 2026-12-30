@@ -180,10 +180,11 @@ fun PosScreen(
             .padding(horizontal = Dimens.md, vertical = Dimens.smMd),
         verticalArrangement = Arrangement.spacedBy(Dimens.smMd),
     ) {
-        // Banner Tautan Work Order (jika kasir masuk dari "Lanjut ke Kasir")
+        // Banner Tautan Work Order (jika kasir masuk dari "Bayar di Kasir")
         if (!posState.linkedWorkOrderId.isNullOrBlank()) {
             LinkedWorkOrderBanner(
                 nopol = posState.linkedWorkOrderNopol ?: posState.nopol.ifBlank { "TANPA PLAT" },
+                infoMessage = posState.workOrderLoadInfo,
                 enabled = !posState.isCheckingOut,
                 onClear = onClearLinkedWorkOrder,
             )
@@ -633,6 +634,7 @@ private fun CheckoutCartSheetContent(
         if (!posState.linkedWorkOrderId.isNullOrBlank()) {
             LinkedWorkOrderBanner(
                 nopol = posState.linkedWorkOrderNopol ?: posState.nopol.ifBlank { "TANPA PLAT" },
+                infoMessage = posState.workOrderLoadInfo,
                 enabled = !posState.isCheckingOut,
                 onClear = onClearLinkedWorkOrder,
             )
@@ -996,6 +998,7 @@ private fun CheckoutReceiptDialog(
 @Composable
 private fun LinkedWorkOrderBanner(
     nopol: String,
+    infoMessage: String? = null,
     enabled: Boolean,
     onClear: () -> Unit,
 ) {
@@ -1011,15 +1014,26 @@ private fun LinkedWorkOrderBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "Terhubung dengan WO: $nopol",
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Bold,
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .padding(vertical = Dimens.xs),
-            )
+                verticalArrangement = Arrangement.spacedBy(Dimens.xxs),
+            ) {
+                Text(
+                    text = "Terhubung dengan WO: $nopol",
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (!infoMessage.isNullOrBlank()) {
+                    Text(
+                        text = infoMessage,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
             IconButton(
                 onClick = onClear,
                 enabled = enabled,

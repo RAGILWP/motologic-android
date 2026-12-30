@@ -27,6 +27,7 @@ import com.motologic.serviceflow.ui.pos.PosViewModel
 import com.motologic.serviceflow.ui.screens.AccessDeniedScreen
 import com.motologic.serviceflow.ui.screens.LoginScreen
 import com.motologic.serviceflow.ui.screens.MainScaffoldScreen
+import com.motologic.serviceflow.ui.screens.RegisterWorkshopScreen
 import com.motologic.serviceflow.ui.screens.SessionErrorScreen
 import com.motologic.serviceflow.ui.session.SessionUiState
 import com.motologic.serviceflow.ui.session.SessionViewModel
@@ -36,6 +37,7 @@ import com.motologic.serviceflow.ui.workorder.WorkOrderViewModel
 private object Routes {
     const val LOADING = "loading"
     const val LOGIN = "login"
+    const val REGISTER = "register"
     const val HOME = "home"
     const val ACCESS_DENIED = "access_denied"
     const val SESSION_ERROR = "session_error"
@@ -51,6 +53,7 @@ fun MotoLogicNavGraph(
 ) {
     val navController = rememberNavController()
     val uiState by sessionViewModel.uiState.collectAsStateWithLifecycle()
+    val registerUiState by sessionViewModel.registerUiState.collectAsStateWithLifecycle()
     var lastAuthenticatedWorkshopId by remember { mutableStateOf<String?>(null) }
 
     val resetAllFeatureStates = {
@@ -80,7 +83,8 @@ fun MotoLogicNavGraph(
 
     LaunchedEffect(targetRoute) {
         val currentRoute = navController.currentDestination?.route
-        if (currentRoute != targetRoute) {
+        val isStayingOnRegister = targetRoute == Routes.LOGIN && currentRoute == Routes.REGISTER
+        if (currentRoute != targetRoute && !isStayingOnRegister) {
             navController.navigate(targetRoute) {
                 popUpTo(navController.graph.startDestinationId) {
                     inclusive = true
@@ -126,6 +130,38 @@ fun MotoLogicNavGraph(
                 onLoginClick = { email, password ->
                     sessionViewModel.login(email, password)
                 },
+                onNavigateToRegister = {
+                    sessionViewModel.clearRegisterMessages()
+                    navController.navigate(Routes.REGISTER) {
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(Routes.REGISTER) {
+            RegisterWorkshopScreen(
+                uiState = registerUiState,
+                onRegisterClick = { workshopName, ownerName, address, phone, email, password, confirmPassword ->
+                    sessionViewModel.registerWorkshop(
+                        workshopName = workshopName,
+                        ownerName = ownerName,
+                        address = address,
+                        phone = phone,
+                        email = email,
+                        password = password,
+                        confirmPassword = confirmPassword,
+                    )
+                },
+                onInputChanged = sessionViewModel::clearRegisterMessages,
+                onBackToLoginClick = {
+                    sessionViewModel.clearRegisterMessages()
+                    if (!navController.popBackStack()) {
+                        navController.navigate(Routes.LOGIN) {
+                            launchSingleTop = true
+                        }
+                    }
+                },
             )
         }
 
@@ -169,7 +205,10 @@ fun MotoLogicNavGraph(
                     posViewModel = posViewModel,
                     historyViewModel = historyViewModel,
                     workOrderViewModel = workOrderViewModel,
-                    onRefreshInventory = { sessionViewModel.refreshInventory() },
+                    onRefreshInventory = { sessionViewModel.refreshInventory(force = true) },
+                    onInventoryItemDeletedLocally = { itemId ->
+                        sessionViewModel.removeInventoryItemLocally(itemId)
+                    },
                     onLogoutClick = {
                         resetAllFeatureStates()
                         sessionViewModel.logout()

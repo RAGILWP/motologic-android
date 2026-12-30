@@ -53,6 +53,7 @@ fun MainScaffoldScreen(
     historyViewModel: HistoryViewModel,
     workOrderViewModel: WorkOrderViewModel,
     onRefreshInventory: () -> Unit,
+    onInventoryItemDeletedLocally: (String) -> Unit = {},
     onLogoutClick: () -> Unit,
 ) {
     // Key selectedTab berdasarkan userId & workshopId agar ganti akun selalu mulai bersih di tab Stok
@@ -72,14 +73,30 @@ fun MainScaffoldScreen(
         )
     }
 
-    // Muat data tab secara lazy saat tab Riwayat atau Servis dibuka
+    // Muat antrean servis & baseline riwayat saat bengkel aktif agar badge Bottom Navigation langsung akurat
+    LaunchedEffect(sessionState.workshopId) {
+        workOrderViewModel.loadWorkOrders(workshopId = sessionState.workshopId)
+        historyViewModel.loadHistory(workshopId = sessionState.workshopId, markAsViewed = false)
+    }
+
+    // Muat data tab secara lazy saat tab Riwayat atau Servis dibuka + reset badge Riwayat saat dibuka
     LaunchedEffect(selectedTab, sessionState.workshopId) {
         when (selectedTab) {
-            AuthenticatedTab.HISTORY -> historyViewModel.loadHistory(workshopId = sessionState.workshopId)
+            AuthenticatedTab.HISTORY -> {
+                historyViewModel.markHistoryViewed()
+                historyViewModel.loadHistory(
+                    workshopId = sessionState.workshopId,
+                    markAsViewed = true,
+                )
+            }
             AuthenticatedTab.SERVICE -> workOrderViewModel.loadWorkOrders(workshopId = sessionState.workshopId)
             else -> Unit
         }
     }
+
+    val lowStockBadgeCount = sessionState.inventoryItems.count { !it.isService && it.stockQuantity <= 3 }
+    val pendingWorkOrderBadgeCount = workOrderState.pendingBadgeCount
+    val historyUnreadBadgeCount = if (selectedTab == AuthenticatedTab.HISTORY) 0 else historyState.unreadBadgeCount
 
     val isTopBarRefreshLoading = when (selectedTab) {
         AuthenticatedTab.HISTORY -> historyState.isLoading || historyState.isRefreshing
@@ -153,10 +170,25 @@ fun MainScaffoldScreen(
                     selected = selectedTab == AuthenticatedTab.STOCK,
                     onClick = { selectedTab = AuthenticatedTab.STOCK },
                     icon = {
-                        Icon(
-                            imageVector = Icons.Filled.Inventory2,
-                            contentDescription = AuthenticatedTab.STOCK.label,
-                        )
+                        if (lowStockBadgeCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge {
+                                        Text(if (lowStockBadgeCount > 99) "99+" else lowStockBadgeCount.toString())
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Inventory2,
+                                    contentDescription = AuthenticatedTab.STOCK.label,
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Inventory2,
+                                contentDescription = AuthenticatedTab.STOCK.label,
+                            )
+                        }
                     },
                     label = {
                         Text(
@@ -198,12 +230,30 @@ fun MainScaffoldScreen(
                 )
                 NavigationBarItem(
                     selected = selectedTab == AuthenticatedTab.HISTORY,
-                    onClick = { selectedTab = AuthenticatedTab.HISTORY },
+                    onClick = {
+                        selectedTab = AuthenticatedTab.HISTORY
+                        historyViewModel.markHistoryViewed()
+                    },
                     icon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
-                            contentDescription = AuthenticatedTab.HISTORY.label,
-                        )
+                        if (historyUnreadBadgeCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge {
+                                        Text(if (historyUnreadBadgeCount > 99) "99+" else historyUnreadBadgeCount.toString())
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                                    contentDescription = AuthenticatedTab.HISTORY.label,
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                                contentDescription = AuthenticatedTab.HISTORY.label,
+                            )
+                        }
                     },
                     label = {
                         Text(
@@ -216,10 +266,25 @@ fun MainScaffoldScreen(
                     selected = selectedTab == AuthenticatedTab.SERVICE,
                     onClick = { selectedTab = AuthenticatedTab.SERVICE },
                     icon = {
-                        Icon(
-                            imageVector = Icons.Filled.Build,
-                            contentDescription = AuthenticatedTab.SERVICE.label,
-                        )
+                        if (pendingWorkOrderBadgeCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge {
+                                        Text(if (pendingWorkOrderBadgeCount > 99) "99+" else pendingWorkOrderBadgeCount.toString())
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Build,
+                                    contentDescription = AuthenticatedTab.SERVICE.label,
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Build,
+                                contentDescription = AuthenticatedTab.SERVICE.label,
+                            )
+                        }
                     },
                     label = {
                         Text(
@@ -238,6 +303,48 @@ fun MainScaffoldScreen(
                     inventoryState = inventoryState,
                     onRefreshInventory = onRefreshInventory,
                     onLogoutClick = onLogoutClick,
+                    onSearchChange = inventoryViewModel::updateSearchQuery,
+                    onFilterChange = inventoryViewModel::updateFilter,
+                    onOpenCreateItem = {
+                        inventoryViewModel.openCreateItemSheet(role = sessionState.role)
+                    },
+                    onOpenEditItem = { item ->
+                        inventoryViewModel.openEditItemSheet(
+                            role = sessionState.role,
+                            item = item,
+                        )
+                    },
+                    onCloseItemForm = inventoryViewModel::closeItemFormSheet,
+                    onFormItemCodeChange = inventoryViewModel::updateFormItemCode,
+                    onFormNameChange = inventoryViewModel::updateFormName,
+                    onFormSellPriceChange = inventoryViewModel::updateFormSellPrice,
+                    onFormInitialStockChange = inventoryViewModel::updateFormInitialStock,
+                    onFormIsServiceChange = inventoryViewModel::updateFormIsService,
+                    onToggleFormCompatibleVehicleType = inventoryViewModel::toggleFormCompatibleVehicleType,
+                    onFormCompatibleModelsChange = inventoryViewModel::updateFormCompatibleModels,
+                    onFormDescriptionChange = inventoryViewModel::updateFormDescription,
+                    onSubmitItemForm = {
+                        inventoryViewModel.submitItemForm(
+                            role = sessionState.role,
+                            workshopId = sessionState.workshopId,
+                            onSuccessRefreshInventory = onRefreshInventory,
+                        )
+                    },
+                    onOpenDeleteItem = { item ->
+                        inventoryViewModel.openDeleteConfirm(
+                            role = sessionState.role,
+                            item = item,
+                        )
+                    },
+                    onCloseDeleteItem = inventoryViewModel::closeDeleteConfirm,
+                    onConfirmDeleteItem = {
+                        inventoryViewModel.deleteItem(
+                            role = sessionState.role,
+                            workshopId = sessionState.workshopId,
+                            onItemDeleted = onInventoryItemDeletedLocally,
+                            onSuccessRefreshInventory = onRefreshInventory,
+                        )
+                    },
                     onOpenMovements = {
                         inventoryViewModel.openMovementsSheet(
                             role = sessionState.role,
@@ -296,9 +403,13 @@ fun MainScaffoldScreen(
                             onRefreshInventory = onRefreshInventory,
                             onSuccessRefreshAll = {
                                 onRefreshInventory()
+                                if (selectedTab != AuthenticatedTab.HISTORY) {
+                                    historyViewModel.notifyNewCompletedTransaction()
+                                }
                                 historyViewModel.loadHistory(
                                     workshopId = sessionState.workshopId,
                                     forceRefresh = true,
+                                    markAsViewed = selectedTab == AuthenticatedTab.HISTORY,
                                 )
                             },
                             onWorkOrderLinked = {
@@ -357,6 +468,14 @@ fun MainScaffoldScreen(
                     onOpenCreate = { workOrderViewModel.openCreateSheet(sessionState.role) },
                     onCloseCreate = workOrderViewModel::closeCreateSheet,
                     onCreateNopolChange = workOrderViewModel::updateCreateNopol,
+                    onCreateVehicleBrandChange = workOrderViewModel::updateCreateVehicleBrand,
+                    onCreateVehicleModelChange = workOrderViewModel::updateCreateVehicleModel,
+                    onCreateVehicleTypeChange = workOrderViewModel::updateCreateVehicleType,
+                    onCreateOdometerChange = workOrderViewModel::updateCreateOdometer,
+                    onCreateScheduledDateChange = workOrderViewModel::updateCreateScheduledDate,
+                    onClearCreateScheduledDate = workOrderViewModel::clearCreateScheduledDate,
+                    onCreateScheduledTimeChange = workOrderViewModel::updateCreateScheduledTime,
+                    onSelectCreateScheduledTimeSlot = workOrderViewModel::selectCreateScheduledTimeSlot,
                     onCreateCustomerChange = workOrderViewModel::updateCreateCustomerName,
                     onCreateWhatsappChange = workOrderViewModel::updateCreateWhatsapp,
                     onCreateComplaintChange = workOrderViewModel::updateCreateComplaint,
@@ -372,6 +491,33 @@ fun MainScaffoldScreen(
                     onEditStatusChange = workOrderViewModel::updateEditStatus,
                     onEditMechanicChange = workOrderViewModel::updateEditMechanicId,
                     onEditNotesChange = workOrderViewModel::updateEditNotes,
+                    onEditOdometerChange = workOrderViewModel::updateEditOdometer,
+                    onEditScheduledDateChange = workOrderViewModel::updateEditScheduledDate,
+                    onClearEditScheduledDate = workOrderViewModel::clearEditScheduledDate,
+                    onEditScheduledTimeChange = workOrderViewModel::updateEditScheduledTime,
+                    onSelectEditScheduledTimeSlot = workOrderViewModel::selectEditScheduledTimeSlot,
+                    onEditNextServiceNoteChange = workOrderViewModel::updateEditNextServiceNote,
+                    onSelectNextServicePreset = workOrderViewModel::selectNextServicePreset,
+                    onEditNextServiceKmChange = workOrderViewModel::updateEditNextServiceKm,
+                    onQuickNextServiceKmDelta = workOrderViewModel::applyQuickNextServiceKmDelta,
+                    onQuickNextServiceDateWeeks = { weeks ->
+                        workOrderViewModel.applyQuickNextServiceDateWeeks(weeks)
+                    },
+                    onQuickNextServiceDateMonths = { months ->
+                        workOrderViewModel.applyQuickNextServiceDateMonths(months)
+                    },
+                    onEditNextServiceDateChange = workOrderViewModel::updateEditNextServiceDate,
+                    onClearNextServiceDate = workOrderViewModel::clearEditNextServiceDate,
+                    onEditNextServiceEstimatedPriceChange = workOrderViewModel::updateEditNextServiceEstimatedPrice,
+                    onToggleEditBookingItemChecked = workOrderViewModel::toggleEditBookingItemChecked,
+                    onIncrementEditBookingItemQty = workOrderViewModel::incrementEditBookingItemQty,
+                    onDecrementEditBookingItemQty = workOrderViewModel::decrementEditBookingItemQty,
+                    onRemoveEditBookingItem = workOrderViewModel::removeEditBookingItem,
+                    onOpenStockPicker = workOrderViewModel::openStockPicker,
+                    onCloseStockPicker = workOrderViewModel::closeStockPicker,
+                    onStockPickerQueryChange = workOrderViewModel::updateStockPickerQuery,
+                    onAddInventoryItemToChecklist = workOrderViewModel::addInventoryItemToChecklist,
+                    onToggleEditServicedComponent = workOrderViewModel::toggleEditServicedComponent,
                     onSubmitUpdate = {
                         workOrderViewModel.submitUpdateWorkOrder(
                             role = sessionState.role,
@@ -388,8 +534,12 @@ fun MainScaffoldScreen(
                         )
                     },
                     onProceedToPos = { wo ->
+                        val snapshotWo = workOrderViewModel.buildWorkOrderSnapshotForPos(wo)
                         workOrderViewModel.closeWorkOrderDetail()
-                        posViewModel.prefillFromWorkOrder(wo)
+                        posViewModel.loadCartFromWorkOrder(
+                            workOrder = snapshotWo,
+                            inventory = sessionState.inventoryItems,
+                        )
                         selectedTab = AuthenticatedTab.POS
                     },
                     onDismissSuccess = workOrderViewModel::clearSuccessMessage,

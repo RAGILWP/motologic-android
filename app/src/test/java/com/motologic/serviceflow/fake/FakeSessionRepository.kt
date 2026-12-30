@@ -8,6 +8,13 @@ import com.motologic.serviceflow.data.repository.SessionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
+data class RecordedWorkshopRegistration(
+    val workshopName: String,
+    val address: String,
+    val phone: String,
+    val ownerName: String,
+)
+
 class FakeSessionRepository(
     override var isConfigured: Boolean = true,
     initialStatus: AuthSessionEvent = AuthSessionEvent.Initializing,
@@ -20,8 +27,21 @@ class FakeSessionRepository(
     var inventoryResult: List<InventoryItemDto> = emptyList()
 
     var signInError: Throwable? = null
+    var signUpError: Throwable? = null
+    var registerWorkshopError: Throwable? = null
     var membershipError: Throwable? = null
     var inventoryError: Throwable? = null
+
+    /**
+     * Jika true, `signUp(...)` langsung mengaktifkan sesi user baru.
+     * Jika false, mensimulasikan Supabase dengan konfirmasi email aktif (`getCurrentUser() == null`).
+     */
+    var autoActivateSessionOnSignUp: Boolean = true
+    var registeredWorkshopIdResult: String = "ws-new-001"
+
+    var signUpCalls: Int = 0
+        private set
+    val recordedWorkshopRegistrations = mutableListOf<RecordedWorkshopRegistration>()
 
     var signOutCalls: Int = 0
         private set
@@ -35,6 +55,46 @@ class FakeSessionRepository(
         val user = activeUser ?: AuthenticatedUser(id = "user-1", email = email)
         activeUser = user
         return user
+    }
+
+    override suspend fun signUp(
+        email: String,
+        password: String,
+        ownerName: String,
+        phone: String,
+    ) {
+        signUpError?.let { throw it }
+        signUpCalls++
+        if (autoActivateSessionOnSignUp) {
+            val createdUser = AuthenticatedUser(id = "owner-new-1", email = email)
+            activeUser = createdUser
+            sessionFlow.value = AuthSessionEvent.Authenticated(createdUser)
+        } else {
+            activeUser = null
+        }
+    }
+
+    override suspend fun registerNewWorkshop(
+        workshopName: String,
+        address: String,
+        phone: String,
+        ownerName: String,
+    ): String {
+        registerWorkshopError?.let { throw it }
+        recordedWorkshopRegistrations.add(
+            RecordedWorkshopRegistration(
+                workshopName = workshopName,
+                address = address,
+                phone = phone,
+                ownerName = ownerName,
+            )
+        )
+        membershipResult = WorkshopMemberDto(
+            workshopId = registeredWorkshopIdResult,
+            role = "owner",
+        )
+        workshopNameResult = workshopName
+        return registeredWorkshopIdResult
     }
 
     override suspend fun getWorkshopMembership(profileId: String): WorkshopMemberDto? {

@@ -1,5 +1,6 @@
 package com.motologic.serviceflow.fake
 
+import com.motologic.serviceflow.data.model.WorkOrderBookingItemDto
 import com.motologic.serviceflow.data.model.WorkOrderDto
 import com.motologic.serviceflow.data.model.WorkOrderStatus
 import com.motologic.serviceflow.data.model.WorkshopMechanicDto
@@ -44,6 +45,12 @@ class FakeWorkOrderRepository : WorkOrderRepository {
         whatsapp: String?,
         complaint: String,
         mechanicId: String?,
+        vehicleBrand: String?,
+        vehicleModel: String?,
+        vehicleType: String?,
+        odometerKm: Int?,
+        scheduledDate: String?,
+        scheduledTime: String?,
     ) {
         createCallCount++
         createError?.let { throw it }
@@ -58,6 +65,12 @@ class FakeWorkOrderRepository : WorkOrderRepository {
                 complaint = complaint,
                 status = WorkOrderStatus.QUEUED.dbValue,
                 mechanicId = mechanicId,
+                vehicleBrand = vehicleBrand,
+                vehicleModel = vehicleModel,
+                vehicleType = vehicleType,
+                odometerKm = odometerKm,
+                scheduledDate = scheduledDate,
+                scheduledTime = scheduledTime,
             ),
         )
     }
@@ -85,15 +98,36 @@ class FakeWorkOrderRepository : WorkOrderRepository {
         statusDbValue: String,
         mechanicId: String?,
         notes: String?,
+        odometerKm: Int?,
+        nextServiceNote: String?,
+        nextServiceKm: Int?,
+        nextServiceDate: String?,
+        nextServiceEstimatedPrice: Long?,
+        scheduledDate: String?,
+        scheduledTime: String?,
+        bookingItems: List<WorkOrderBookingItemDto>?,
+        estimatedTotal: Long?,
+        servicedComponents: List<String>?,
     ) {
         frontOfficeUpdateCount++
         updateError?.let { throw it }
         val idx = storedWorkOrders.indexOfFirst { it.id == workOrderId && it.workshopId == workshopId }
         if (idx >= 0) {
-            storedWorkOrders[idx] = storedWorkOrders[idx].copy(
+            val existing = storedWorkOrders[idx]
+            storedWorkOrders[idx] = existing.copy(
                 status = statusDbValue,
                 mechanicId = mechanicId,
                 notes = notes,
+                odometerKm = odometerKm,
+                nextServiceNote = nextServiceNote,
+                nextServiceKm = nextServiceKm,
+                nextServiceDate = nextServiceDate,
+                nextServiceEstimatedPrice = nextServiceEstimatedPrice,
+                scheduledDate = scheduledDate,
+                scheduledTime = scheduledTime,
+                bookingItems = bookingItems ?: existing.bookingItems,
+                estimatedTotal = estimatedTotal ?: existing.estimatedTotal,
+                servicedComponents = servicedComponents ?: existing.servicedComponents,
             )
         }
     }
@@ -104,6 +138,14 @@ class FakeWorkOrderRepository : WorkOrderRepository {
         statusDbValue: String,
         notes: String?,
         claimMechanicId: String?,
+        odometerKm: Int?,
+        nextServiceNote: String?,
+        nextServiceKm: Int?,
+        nextServiceDate: String?,
+        nextServiceEstimatedPrice: Long?,
+        bookingItems: List<WorkOrderBookingItemDto>?,
+        estimatedTotal: Long?,
+        servicedComponents: List<String>?,
     ) {
         mechanicUpdateCount++
         updateError?.let { throw it }
@@ -114,6 +156,14 @@ class FakeWorkOrderRepository : WorkOrderRepository {
                 status = statusDbValue,
                 notes = notes,
                 mechanicId = claimMechanicId ?: existing.mechanicId,
+                odometerKm = odometerKm,
+                nextServiceNote = nextServiceNote,
+                nextServiceKm = nextServiceKm,
+                nextServiceDate = nextServiceDate,
+                nextServiceEstimatedPrice = nextServiceEstimatedPrice,
+                bookingItems = bookingItems ?: existing.bookingItems,
+                estimatedTotal = estimatedTotal ?: existing.estimatedTotal,
+                servicedComponents = servicedComponents ?: existing.servicedComponents,
             )
         }
     }

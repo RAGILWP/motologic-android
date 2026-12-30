@@ -37,6 +37,7 @@ data class PosUiState(
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
     val linkedWorkOrderId: String? = null,
     val linkedWorkOrderNopol: String? = null,
+    val workOrderLoadInfo: String? = null,
     val isCheckingOut: Boolean = false,
     val errorMessage: String? = null,
     val completedReceipt: CheckoutReceipt? = null,
@@ -304,14 +305,94 @@ class PosViewModel(
         }
     }
 
+    /**
+     * Mengisi otomatis form POS Kasir + keranjang belanja dari item checklist Work Order
+     * yang tercentang (`checked == true`), mencocokkan ID item terlebih dahulu lalu fallback nama.
+     */
+    fun loadCartFromWorkOrder(
+        workOrder: WorkOrderDto,
+        inventory: List<InventoryItemDto>,
+    ) {
+        if (_uiState.value.isCheckingOut || workOrder.isPaid) return
+        resetIdempotencyKey()
+
+        val prefilledNopol = workOrder.displayNopol
+        val checkedBookingItems = workOrder.displayBookingItems.filter { it.checked }
+        val activeCatalog = if (inventory.isNotEmpty()) inventory else _uiState.value.catalogItems
+        val invById = activeCatalog.associateBy { it.id }
+
+        val qtyByInventoryId = linkedMapOf<String, Pair<InventoryItemDto, Int>>()
+        val unmatchedNames = mutableListOf<String>()
+
+        for (woItem in checkedBookingItems) {
+            val matchedInv = woItem.id?.trim()?.takeIf { it.isNotBlank() }?.let { invById[it] }
+                ?: activeCatalog.firstOrNull { it.name.trim().equals(woItem.name.trim(), ignoreCase = true) }
+
+            if (matchedInv == null) {
+                unmatchedNames.add(woItem.name)
+                continue
+            }
+
+            if (!matchedInv.isService && matchedInv.stockQuantity <= 0) {
+                unmatchedNames.add("${woItem.name} (stok habis)")
+                continue
+            }
+
+            val existing = qtyByInventoryId[matchedInv.id]
+            val combinedRequested = (existing?.second ?: 0) + woItem.safeQty
+            val safeQty = if (matchedInv.isService) {
+                combinedRequested.coerceAtMost(99)
+            } else {
+                combinedRequested.coerceAtMost(matchedInv.stockQuantity)
+            }
+            if (safeQty > 0) {
+                qtyByInventoryId[matchedInv.id] = matchedInv to safeQty
+            }
+        }
+
+        val loadedCart = qtyByInventoryId.values.map { (inv, qty) ->
+            CartItem(item = inv, quantity = qty)
+        }
+        val matchedCount = loadedCart.size
+        val infoText = when {
+            loadedCart.isNotEmpty() && unmatchedNames.isEmpty() ->
+                "Keranjang diisi otomatis dari WO $prefilledNopol ($matchedCount item)."
+            loadedCart.isNotEmpty() && unmatchedNames.isNotEmpty() ->
+                "Keranjang diisi otomatis dari WO $prefilledNopol ($matchedCount item). Belum di stok aktif: ${unmatchedNames.joinToString(", ")} — silakan pilih manual."
+            unmatchedNames.isNotEmpty() ->
+                "WO $prefilledNopol tertaut ke kasir. Item belum terdaftar di stok aktif: ${unmatchedNames.joinToString(", ")} — silakan pilih manual."
+            else ->
+                "WO $prefilledNopol tertaut ke kasir. Tambahkan barang/jasa untuk checkout."
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                catalogItems = activeCatalog,
+                cart = loadedCart,
+                nopol = prefilledNopol,
+                isTanpaPlat = false,
+                whatsapp = workOrder.displayWhatsapp.orEmpty(),
+                linkedWorkOrderId = workOrder.id,
+                linkedWorkOrderNopol = prefilledNopol,
+                workOrderLoadInfo = infoText,
+                errorMessage = null,
+            )
+        }
+    }
+
     fun clearLinkedWorkOrder() {
         if (_uiState.value.isCheckingOut) return
         _uiState.update { state ->
             state.copy(
                 linkedWorkOrderId = null,
                 linkedWorkOrderNopol = null,
+                workOrderLoadInfo = null,
             )
         }
+    }
+
+    fun clearWorkOrderLoadInfo() {
+        _uiState.update { it.copy(workOrderLoadInfo = null) }
     }
 
     fun clearError() {
@@ -474,6 +555,7 @@ class PosViewModel(
                         whatsapp = "",
                         linkedWorkOrderId = null,
                         linkedWorkOrderNopol = null,
+                        workOrderLoadInfo = null,
                         isCheckingOut = false,
                         errorMessage = null,
                         completedReceipt = receipt,

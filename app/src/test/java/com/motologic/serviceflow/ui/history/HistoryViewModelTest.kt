@@ -74,7 +74,7 @@ class HistoryViewModelTest {
 
         assertFalse(vm.uiState.value.isLoading)
         assertTrue(vm.uiState.value.transactions.isEmpty())
-        assertTrue(vm.uiState.value.errorMessage!!.contains("Tidak dapat terhubung ke server"))
+        assertTrue(requireNotNull(vm.uiState.value.errorMessage).contains("Tidak dapat terhubung ke server"))
     }
 
     @Test
@@ -115,5 +115,33 @@ class HistoryViewModelTest {
         vm.updateSearchQuery("AB 1111")
         assertEquals(1, vm.uiState.value.filteredTransactions.size)
         assertEquals(50000.0, vm.uiState.value.totalRecordedAmount, 0.01)
+    }
+
+    @Test
+    fun `unreadBadgeCount increments for newly completed transactions and resets when viewed`() = runTest {
+        val repo = FakeHistoryRepository()
+        val tx1 = TransactionHistoryDto(id = "tx-1", nopol = "AB 1111 AA", totalAmount = 50000.0, status = "completed")
+        repo.transactionsByWorkshop["ws-1"] = listOf(tx1)
+        val vm = HistoryViewModel(repo)
+
+        // Baseline load saat aplikasi baru buka -> badge tetap 0 (bukan notifikasi baru)
+        vm.loadHistory(workshopId = "ws-1", markAsViewed = false)
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.unreadBadgeCount)
+
+        // Kasir menyelesaikan checkout baru -> badge naik 1
+        vm.notifyNewCompletedTransaction()
+        assertEquals(1, vm.uiState.value.unreadBadgeCount)
+
+        // Refresh background menemukan tx-2 baru -> badge mencerminkan transaksi belum dilihat
+        val tx2 = TransactionHistoryDto(id = "tx-2", nopol = "KT 6299 SZ", totalAmount = 120000.0, status = "completed")
+        repo.transactionsByWorkshop["ws-1"] = listOf(tx2, tx1)
+        vm.loadHistory(workshopId = "ws-1", forceRefresh = true, markAsViewed = false)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.unreadBadgeCount)
+
+        // User membuka tab Riwayat -> badge langsung direset ke 0
+        vm.markHistoryViewed()
+        assertEquals(0, vm.uiState.value.unreadBadgeCount)
     }
 }

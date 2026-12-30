@@ -5,6 +5,7 @@ import com.motologic.serviceflow.data.model.InventoryItemDto
 import com.motologic.serviceflow.data.model.PaymentMethod
 import com.motologic.serviceflow.data.model.TransactionItemDto
 import com.motologic.serviceflow.data.model.TransactionReceiptDto
+import com.motologic.serviceflow.data.model.WorkOrderBookingItemDto
 import com.motologic.serviceflow.data.model.WorkOrderDto
 import com.motologic.serviceflow.data.model.WorkshopRole
 import com.motologic.serviceflow.fake.FakePosRepository
@@ -74,7 +75,7 @@ class PosViewModelTest {
         vm.addToCart(oliItem) // melebihi stok 2
 
         assertEquals(2, vm.uiState.value.cart.first { it.item.id == oliItem.id }.quantity)
-        assertTrue(vm.uiState.value.errorMessage!!.contains("tidak mencukupi"))
+        assertTrue(requireNotNull(vm.uiState.value.errorMessage).contains("tidak mencukupi"))
 
         // Jasa tetap bisa ditambah walau stockQuantity == 0
         vm.addToCart(jasaItem)
@@ -110,7 +111,7 @@ class PosViewModelTest {
         )
         advanceUntilIdle()
         assertTrue(repo.checkoutCalls.isEmpty())
-        assertTrue(vm.uiState.value.errorMessage!!.contains("Akses kasir terbatas"))
+        assertTrue(requireNotNull(vm.uiState.value.errorMessage).contains("Akses kasir terbatas"))
 
         vm.updateWhatsapp("abc12")
         vm.checkout(
@@ -121,7 +122,7 @@ class PosViewModelTest {
         )
         advanceUntilIdle()
         assertTrue(repo.checkoutCalls.isEmpty())
-        assertTrue(vm.uiState.value.errorMessage!!.contains("WhatsApp tidak valid"))
+        assertTrue(requireNotNull(vm.uiState.value.errorMessage).contains("WhatsApp tidak valid"))
     }
 
     @Test
@@ -170,9 +171,9 @@ class PosViewModelTest {
         assertEquals("wo-77", repo.workOrderLinks.first().workOrderId)
         assertTrue(vm.uiState.value.cart.isEmpty())
         assertNull(vm.uiState.value.linkedWorkOrderId)
-        assertNotNull(vm.uiState.value.completedReceipt)
-        assertEquals(85000.0, vm.uiState.value.completedReceipt!!.totalAmount, 0.01)
-        assertEquals("QRIS", vm.uiState.value.completedReceipt!!.paymentMethodLabel)
+        val receipt = requireNotNull(vm.uiState.value.completedReceipt)
+        assertEquals(85000.0, receipt.totalAmount, 0.01)
+        assertEquals("QRIS", receipt.paymentMethodLabel)
         assertTrue(refreshedAll)
         assertTrue(woLinkedCallback)
     }
@@ -196,7 +197,7 @@ class PosViewModelTest {
         // Keranjang tetap aman & error ramah tampil
         assertEquals(1, vm.uiState.value.cart.size)
         assertFalse(vm.uiState.value.isCheckingOut)
-        assertTrue(vm.uiState.value.errorMessage!!.contains("Periksa koneksi internet"))
+        assertTrue(requireNotNull(vm.uiState.value.errorMessage).contains("Periksa koneksi internet"))
 
         // Retry dengan error stok: idempotency key sama & memicu onRefreshInventory
         repo.checkoutError = RuntimeException("Stok barang tidak mencukupi")
@@ -213,7 +214,7 @@ class PosViewModelTest {
         assertEquals(repo.checkoutCalls[0].idempotencyKey, repo.checkoutCalls[1].idempotencyKey)
         assertEquals(1, vm.uiState.value.cart.size)
         assertTrue(inventoryRefreshed)
-        assertTrue(vm.uiState.value.errorMessage!!.contains("Stok barang tidak mencukupi"))
+        assertTrue(requireNotNull(vm.uiState.value.errorMessage).contains("Stok barang tidak mencukupi"))
     }
 
     @Test
@@ -232,5 +233,76 @@ class PosViewModelTest {
         vm.updateFilter(CatalogFilter.ALL)
         vm.updateSearchQuery("oli")
         assertEquals(listOf(oliItem.id), vm.uiState.value.filteredCatalog.map { it.id })
+    }
+
+    @Test
+    fun `loadCartFromWorkOrder populates checked items by id and name respecting stock limits`() {
+        val vm = PosViewModel(FakePosRepository())
+        val wo = WorkOrderDto(
+            id = "wo-pos-auto",
+            workshopId = "ws-1",
+            nopol = "KT 6299 SZ",
+            whatsapp = "081299988877",
+            complaint = "Ganti oli & tune up",
+            status = "done",
+            bookingItems = listOf(
+                // Cocok via ID, qty diminta 5 tapi stok oliItem hanya 2 -> dibatasi ke 2
+                WorkOrderBookingItemDto(
+                    id = oliItem.id,
+                    name = "Oli MPX 2",
+                    qty = 5,
+                    price = 50_000L,
+                    checked = true,
+                    isService = false,
+                ),
+                // Cocok via fallback nama (id null), jasa tidak dibatasi stok
+                WorkOrderBookingItemDto(
+                    id = null,
+                    name = "jasa tune up",
+                    qty = 2,
+                    price = 35_000L,
+                    checked = true,
+                    isService = true,
+                ),
+                // Tidak dicentang -> TIDAK masuk keranjang
+                WorkOrderBookingItemDto(
+                    id = "item-unchecked",
+                    name = "Busi Cadangan",
+                    qty = 1,
+                    price = 40_000L,
+                    checked = false,
+                    isService = false,
+                ),
+                // Dicentang tapi tidak ada di katalog -> muncul di catatan banner
+                WorkOrderBookingItemDto(
+                    id = "item-hilang",
+                    name = "Aki Khusus",
+                    qty = 1,
+                    price = 250_000L,
+                    checked = true,
+                    isService = false,
+                ),
+            ),
+        )
+
+        vm.loadCartFromWorkOrder(wo, listOf(oliItem, jasaItem))
+
+        val state = vm.uiState.value
+        assertEquals("wo-pos-auto", state.linkedWorkOrderId)
+        assertEquals("KT 6299 SZ", state.linkedWorkOrderNopol)
+        assertEquals("KT 6299 SZ", state.nopol)
+        assertEquals("081299988877", state.whatsapp)
+        assertEquals(2, state.cart.size)
+        assertEquals(2, state.cart.first { it.item.id == oliItem.id }.quantity)
+        assertEquals(2, state.cart.first { it.item.id == jasaItem.id }.quantity)
+        assertEquals(170_000.0, state.totalAmount, 0.01)
+
+        val info = requireNotNull(state.workOrderLoadInfo)
+        assertTrue(info.contains("Keranjang diisi otomatis dari WO KT 6299 SZ (2 item)"))
+        assertTrue(info.contains("Aki Khusus"))
+
+        vm.clearLinkedWorkOrder()
+        assertNull(vm.uiState.value.linkedWorkOrderId)
+        assertNull(vm.uiState.value.workOrderLoadInfo)
     }
 }

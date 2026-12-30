@@ -25,6 +25,9 @@ data class HistoryUiState(
     val errorMessage: String? = null,
     val selectedTransaction: TransactionHistoryDto? = null,
     val loadedWorkshopId: String? = null,
+    val seenTransactionIds: Set<String> = emptySet(),
+    val unreadBadgeCount: Int = 0,
+    val hasBaselineLoaded: Boolean = false,
 ) {
     val filteredTransactions: List<TransactionHistoryDto>
         get() {
@@ -53,11 +56,18 @@ class HistoryViewModel(
     private var historyJob: Job? = null
     private var activeWorkshopId: String? = null
 
-    fun loadHistory(workshopId: String, forceRefresh: Boolean = false) {
+    fun loadHistory(
+        workshopId: String,
+        forceRefresh: Boolean = false,
+        markAsViewed: Boolean = false,
+    ) {
         val current = _uiState.value
         val isSameWorkshop = current.loadedWorkshopId == workshopId
 
         if (isSameWorkshop && !forceRefresh && current.errorMessage == null && historyJob?.isActive != true) {
+            if (markAsViewed && current.unreadBadgeCount > 0) {
+                markHistoryViewed()
+            }
             return
         }
         if (historyJob?.isActive == true && activeWorkshopId == workshopId && !forceRefresh) {
@@ -91,13 +101,24 @@ class HistoryViewModel(
                 // Validasi kesesuaian workshopId sebelum emit hasil fetch
                 if (activeWorkshopId != workshopId) return@launch
 
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val currentIds = rows.map { it.id }.toSet()
+                    val (nextSeen, nextUnread) = when {
+                        markAsViewed || !state.hasBaselineLoaded -> currentIds to 0
+                        else -> {
+                            val newlyArrived = currentIds.count { it !in state.seenTransactionIds }
+                            state.seenTransactionIds to maxOf(state.unreadBadgeCount, newlyArrived)
+                        }
+                    }
+                    state.copy(
                         transactions = rows,
                         isLoading = false,
                         isRefreshing = false,
                         errorMessage = null,
                         loadedWorkshopId = workshopId,
+                        seenTransactionIds = nextSeen,
+                        unreadBadgeCount = nextUnread,
+                        hasBaselineLoaded = true,
                     )
                 }
             } catch (e: CancellationException) {
@@ -116,6 +137,25 @@ class HistoryViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun markHistoryViewed() {
+        _uiState.update { state ->
+            state.copy(
+                seenTransactionIds = state.transactions.map { it.id }.toSet(),
+                unreadBadgeCount = 0,
+                hasBaselineLoaded = true,
+            )
+        }
+    }
+
+    fun notifyNewCompletedTransaction() {
+        _uiState.update { state ->
+            state.copy(
+                unreadBadgeCount = state.unreadBadgeCount + 1,
+                hasBaselineLoaded = true,
+            )
         }
     }
 

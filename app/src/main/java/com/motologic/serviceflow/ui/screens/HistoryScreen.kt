@@ -494,8 +494,8 @@ private fun TransactionDetailSheetContent(
             ) {
                 DetailInfoRow(label = "Waktu", value = formatHistoryDateTime(tx.createdAt))
                 DetailInfoRow(label = "Kendaraan", value = tx.displayNopol)
-                if (!tx.displayWhatsapp.isNullOrBlank()) {
-                    DetailInfoRow(label = "Kontak (WA)", value = tx.displayWhatsapp!!)
+                tx.displayWhatsapp?.let { wa ->
+                    DetailInfoRow(label = "Kontak (WA)", value = wa)
                 }
                 val paymentLabel = tx.displayPaymentMethod
                 if (!paymentLabel.isNullOrBlank()) {

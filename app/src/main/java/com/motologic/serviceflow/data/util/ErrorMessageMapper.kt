@@ -69,6 +69,18 @@ object ErrorMessageMapper {
             msg.contains("email not confirmed") ->
                 "Email akun Anda belum terkonfirmasi. Hubungi Owner bengkel."
 
+            msg.contains("user already registered") || msg.contains("already been registered") ->
+                "Email ini sudah terdaftar. Silakan gunakan halaman Masuk."
+
+            msg.contains("password should be at least") || msg.contains("weak_password") ->
+                "Password terlalu lemah. Gunakan minimal 6 karakter."
+
+            msg.contains("sudah terdaftar di sebuah bengkel") ->
+                "Akun ini sudah terdaftar di sebuah bengkel. Silakan langsung masuk."
+
+            msg.contains("rate limit") || msg.contains("too many requests") ->
+                "Terlalu banyak percobaan. Tunggu beberapa saat lalu coba lagi."
+
             isAuthExpiredError(error) ->
                 "Sesi Anda telah berakhir. Silakan login kembali."
 

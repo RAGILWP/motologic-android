@@ -4,6 +4,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,8 +26,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,13 +49,18 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.motologic.serviceflow.data.model.INVENTORY_VEHICLE_TYPE_OPTIONS
+import com.motologic.serviceflow.data.model.InventoryFilter
 import com.motologic.serviceflow.data.model.InventoryItemDto
 import com.motologic.serviceflow.data.model.MovementBadgeType
 import com.motologic.serviceflow.data.model.StockMovementDirection
@@ -91,6 +103,23 @@ fun HomeScreen(
     inventoryState: InventoryUiState,
     onRefreshInventory: () -> Unit,
     onLogoutClick: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onFilterChange: (InventoryFilter) -> Unit,
+    onOpenCreateItem: () -> Unit,
+    onOpenEditItem: (InventoryItemDto) -> Unit,
+    onCloseItemForm: () -> Unit,
+    onFormItemCodeChange: (String) -> Unit,
+    onFormNameChange: (String) -> Unit,
+    onFormSellPriceChange: (String) -> Unit,
+    onFormInitialStockChange: (String) -> Unit,
+    onFormIsServiceChange: (Boolean) -> Unit,
+    onToggleFormCompatibleVehicleType: (String) -> Unit,
+    onFormCompatibleModelsChange: (String) -> Unit,
+    onFormDescriptionChange: (String) -> Unit = {},
+    onSubmitItemForm: () -> Unit,
+    onOpenDeleteItem: (InventoryItemDto) -> Unit,
+    onCloseDeleteItem: () -> Unit,
+    onConfirmDeleteItem: () -> Unit,
     onOpenMovements: () -> Unit,
     onCloseMovements: () -> Unit,
     onRefreshMovements: () -> Unit,
@@ -106,6 +135,8 @@ fun HomeScreen(
 ) {
     val canManageStock = state.role.canManageStock
     val semanticColors = MotoLogicThemeDefaults.colors
+    val filteredItems = inventoryState.filterItems(state.inventoryItems)
+    val lowStockCount = inventoryState.lowStockCount(state.inventoryItems)
 
     Column(
         modifier = modifier
@@ -158,7 +189,7 @@ fun HomeScreen(
             }
         }
 
-        // Header Daftar Ringkas Stok + Tombol Mutasi (Khusus Owner & Admin)
+        // Header Daftar Ringkas Stok + Tombol Tambah & Mutasi (Khusus Owner & Admin)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -166,36 +197,110 @@ fun HomeScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Ringkasan Inventory & Stok",
+                    text = "Manajemen Inventory & Stok",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "${state.inventoryItems.size} item aktif terdaftar di bengkel ini",
+                    text = "${state.inventoryItems.size} item aktif • $lowStockCount stok menipis",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             if (canManageStock) {
-                Spacer(modifier = Modifier.width(Dimens.sm))
-                OutlinedButton(
-                    onClick = onOpenMovements,
-                    shape = RoundedCornerShape(Dimens.radiusSm),
-                    contentPadding = PaddingValues(horizontal = Dimens.smMd, vertical = Dimens.sm),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.xs),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.History,
-                        contentDescription = null,
-                        modifier = Modifier.size(Dimens.iconSm),
-                    )
-                    Spacer(modifier = Modifier.width(Dimens.xs))
-                    Text(
-                        text = "Mutasi",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    OutlinedButton(
+                        onClick = onOpenMovements,
+                        shape = RoundedCornerShape(Dimens.radiusSm),
+                        contentPadding = PaddingValues(horizontal = Dimens.sm, vertical = Dimens.sm),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = "Riwayat Mutasi Stok",
+                            modifier = Modifier.size(Dimens.iconSm),
+                        )
+                        Spacer(modifier = Modifier.width(Dimens.xs))
+                        Text(
+                            text = "Mutasi",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    Button(
+                        onClick = onOpenCreateItem,
+                        shape = RoundedCornerShape(Dimens.radiusSm),
+                        contentPadding = PaddingValues(horizontal = Dimens.smMd, vertical = Dimens.sm),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(Dimens.iconSm),
+                        )
+                        Spacer(modifier = Modifier.width(Dimens.xs))
+                        Text(
+                            text = "Tambah",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
+            }
+        }
+
+        // Search Bar & Filter Kategori (Semua / Sparepart / Jasa / Stok Menipis)
+        OutlinedTextField(
+            value = inventoryState.searchQuery,
+            onValueChange = onSearchChange,
+            placeholder = { Text("Cari nama, deskripsi, SKU, tipe motor, atau model...") },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = "Cari stok",
+                )
+            },
+            trailingIcon = {
+                if (inventoryState.searchQuery.isNotBlank()) {
+                    IconButton(onClick = { onSearchChange("") }) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Bersihkan pencarian",
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(Dimens.radiusMd),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Dimens.sm),
+        ) {
+            InventoryFilter.entries.forEach { filter ->
+                val chipLabel = if (filter == InventoryFilter.LOW_STOCK && lowStockCount > 0) {
+                    "${filter.label} ($lowStockCount)"
+                } else {
+                    filter.label
+                }
+                FilterChip(
+                    selected = inventoryState.selectedFilter == filter,
+                    onClick = { onFilterChange(filter) },
+                    label = {
+                        Text(
+                            text = chipLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                )
             }
         }
 
@@ -267,15 +372,60 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .padding(Dimens.lg),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Dimens.sm),
                     ) {
                         Text(
                             text = "Belum ada data stok",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
-                        Spacer(modifier = Modifier.height(Dimens.xs))
                         Text(
-                            text = "Tambahkan sparepart atau jasa melalui web/admin MotoLogic.",
+                            text = if (canManageStock) {
+                                "Tambahkan sparepart atau layanan jasa pertama bengkel Anda langsung dari tombol di bawah."
+                            } else {
+                                "Belum ada sparepart atau jasa yang terdaftar oleh Owner/Admin bengkel."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (canManageStock) {
+                            Button(
+                                onClick = onOpenCreateItem,
+                                shape = RoundedCornerShape(Dimens.radiusMd),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(Dimens.iconSm),
+                                )
+                                Spacer(modifier = Modifier.width(Dimens.xs))
+                                Text("Tambah Barang / Jasa", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            filteredItems.isEmpty() -> {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(Dimens.radiusLg),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(Dimens.lg),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Dimens.xs),
+                    ) {
+                        Text(
+                            text = "Tidak ada item yang cocok",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Ubah kata kunci pencarian atau pilih filter kategori lainnya.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -290,18 +440,57 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(Dimens.sm),
                 ) {
                     items(
-                        items = state.inventoryItems,
+                        items = filteredItems,
                         key = { it.id },
                     ) { item ->
                         InventoryItemCard(
                             item = item,
                             canManageStock = canManageStock,
                             onRestockClick = { onOpenRestock(item) },
+                            onEditClick = { onOpenEditItem(item) },
+                            onDeleteClick = { onOpenDeleteItem(item) },
                         )
                     }
                 }
             }
         }
+    }
+
+    // Modal Bottom Sheet: Tambah / Edit Detail Barang & Jasa (Khusus Owner & Admin)
+    if (canManageStock && inventoryState.isItemFormOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onCloseItemForm,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            ItemFormSheetContent(
+                inventoryState = inventoryState,
+                onItemCodeChange = onFormItemCodeChange,
+                onNameChange = onFormNameChange,
+                onSellPriceChange = onFormSellPriceChange,
+                onInitialStockChange = onFormInitialStockChange,
+                onIsServiceChange = onFormIsServiceChange,
+                onToggleCompatibleVehicleType = onToggleFormCompatibleVehicleType,
+                onCompatibleModelsChange = onFormCompatibleModelsChange,
+                onDescriptionChange = onFormDescriptionChange,
+                onDeleteItem = { item -> onOpenDeleteItem(item) },
+                onSubmit = onSubmitItemForm,
+                onClose = onCloseItemForm,
+            )
+        }
+    }
+
+    // Dialog Konfirmasi Soft Delete Barang/Jasa (Khusus Owner & Admin)
+    val deleteTarget = inventoryState.deleteTarget
+    if (canManageStock && deleteTarget != null) {
+        DeleteItemConfirmDialog(
+            target = deleteTarget,
+            isDeleting = inventoryState.isDeletingItem,
+            errorMessage = inventoryState.deleteError,
+            onConfirm = onConfirmDeleteItem,
+            onDismiss = onCloseDeleteItem,
+        )
     }
 
     // Modal Bottom Sheet: Restock & Penyesuaian Stok (Khusus Owner & Admin)
@@ -459,14 +648,21 @@ private fun InventoryItemCard(
     item: InventoryItemDto,
     canManageStock: Boolean,
     onRestockClick: () -> Unit,
+    onEditClick: () -> Unit,
+    onDeleteClick: () -> Unit,
 ) {
     val semanticColors = MotoLogicThemeDefaults.colors
     val (stockBg, stockTextColor) = when {
         item.isService -> semanticColors.infoContainer to semanticColors.onInfoContainer
-        item.stockQuantity <= 5 -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        item.stockQuantity <= InventoryUiState.LOW_STOCK_THRESHOLD ->
+            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
         else -> semanticColors.successContainer to semanticColors.onSuccessContainer
     }
-    val stockLabel = if (item.isService) "Jasa" else "Stok: ${item.stockQuantity}"
+    val stockLabel = when {
+        item.isService -> "Jasa"
+        item.stockQuantity <= InventoryUiState.LOW_STOCK_THRESHOLD -> "Stok Menipis: ${item.stockQuantity}"
+        else -> "Stok: ${item.stockQuantity}"
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -474,26 +670,33 @@ private fun InventoryItemCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = Dimens.elevationSm),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(Dimens.smMd),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(Dimens.sm),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(modifier = Modifier.height(Dimens.xxs))
-                Text(
-                    text = "${item.itemCode} • ${formatRupiah(item.sellPrice)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(Dimens.xs))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.height(Dimens.xxs))
+                    Text(
+                        text = "${item.itemCode} • ${formatRupiah(item.sellPrice)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(Dimens.sm))
+
                 Surface(
                     color = stockBg,
                     shape = RoundedCornerShape(Dimens.radiusSm),
@@ -508,28 +711,449 @@ private fun InventoryItemCard(
                 }
             }
 
-            if (canManageStock && !item.isService) {
-                Spacer(modifier = Modifier.width(Dimens.sm))
-                OutlinedButton(
-                    onClick = onRestockClick,
-                    shape = RoundedCornerShape(Dimens.radiusSm),
-                    contentPadding = PaddingValues(horizontal = Dimens.smMd, vertical = Dimens.sm),
+            // Badge kecocokan tipe motor & catatan model singkat
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.sm),
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(Dimens.radiusXs),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(Dimens.iconSm),
-                    )
-                    Spacer(modifier = Modifier.width(Dimens.xs))
+                    Row(
+                        modifier = Modifier.padding(horizontal = Dimens.sm, vertical = Dimens.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.xs),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TwoWheeler,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(Dimens.iconXs),
+                        )
+                        Text(
+                            text = item.displayCompatibleTypes,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                item.displayCompatibleModels?.let { models ->
                     Text(
-                        text = "Restock",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
+                        text = models,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                }
+            }
+
+            item.displayDescription?.let { desc ->
+                Text(
+                    text = desc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (canManageStock) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!item.isService) {
+                        OutlinedButton(
+                            onClick = onRestockClick,
+                            shape = RoundedCornerShape(Dimens.radiusSm),
+                            contentPadding = PaddingValues(horizontal = Dimens.smMd, vertical = Dimens.xs),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(Dimens.iconSm),
+                            )
+                            Spacer(modifier = Modifier.width(Dimens.xs))
+                            Text(
+                                text = "Restock",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(Dimens.xs))
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onEditClick) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit ${item.name}",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        IconButton(onClick = onDeleteClick) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Hapus ${item.name}",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ItemFormSheetContent(
+    inventoryState: InventoryUiState,
+    onItemCodeChange: (String) -> Unit,
+    onNameChange: (String) -> Unit,
+    onSellPriceChange: (String) -> Unit,
+    onInitialStockChange: (String) -> Unit,
+    onIsServiceChange: (Boolean) -> Unit,
+    onToggleCompatibleVehicleType: (String) -> Unit,
+    onCompatibleModelsChange: (String) -> Unit,
+    onDescriptionChange: (String) -> Unit,
+    onDeleteItem: (InventoryItemDto) -> Unit,
+    onSubmit: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val isEdit = inventoryState.isEditMode
+    val isSubmitting = inventoryState.isSubmittingItemForm
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = Dimens.sheetHorizontal)
+            .padding(bottom = Dimens.sheetBottom),
+        verticalArrangement = Arrangement.spacedBy(Dimens.smMd),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isEdit) "Edit Detail Barang / Jasa" else "Tambah Barang / Jasa Baru",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                )
+                Text(
+                    text = if (isEdit) {
+                        "Perbarui nama, kode SKU, harga jual, atau tipe item."
+                    } else {
+                        "Data langsung tersimpan ke inventory bengkel di Supabase."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = onClose,
+                enabled = !isSubmitting,
+            ) {
+                Icon(imageVector = Icons.Filled.Close, contentDescription = "Tutup form")
+            }
+        }
+
+        // Pilihan Tipe: Sparepart vs Jasa
+        Column(verticalArrangement = Arrangement.spacedBy(Dimens.xs)) {
+            Text(
+                text = "Tipe Item",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(Dimens.sm)) {
+                FilterChip(
+                    selected = !inventoryState.formIsService,
+                    enabled = !isSubmitting,
+                    onClick = { onIsServiceChange(false) },
+                    label = { Text("Sparepart (Pakai Stok)", fontWeight = FontWeight.SemiBold) },
+                )
+                FilterChip(
+                    selected = inventoryState.formIsService,
+                    enabled = !isSubmitting,
+                    onClick = { onIsServiceChange(true) },
+                    label = { Text("Jasa (Tanpa Stok)", fontWeight = FontWeight.SemiBold) },
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = inventoryState.formItemCode,
+            onValueChange = onItemCodeChange,
+            enabled = !isSubmitting,
+            label = { Text("Kode Barang / SKU *") },
+            placeholder = { Text("Contoh: OLI-MPX2 atau JASA-CVT") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            shape = RoundedCornerShape(Dimens.radiusMd),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = inventoryState.formName,
+            onValueChange = onNameChange,
+            enabled = !isSubmitting,
+            label = { Text("Nama Barang / Jasa *") },
+            placeholder = { Text("Contoh: Oli Mesin MPX 2 0.8L") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            shape = RoundedCornerShape(Dimens.radiusMd),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = inventoryState.formSellPriceInput,
+            onValueChange = onSellPriceChange,
+            enabled = !isSubmitting,
+            label = { Text("Harga Jual (Rp) *") },
+            placeholder = { Text("Contoh: 65000") },
+            supportingText = {
+                Text("Harga ini otomatis menjadi harga katalog & rekomendasi di aplikasi konsumen.")
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            shape = RoundedCornerShape(Dimens.radiusMd),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // Stok Awal hanya muncul saat Tambah Barang Fisik (!isEdit && !isService)
+        if (!isEdit && !inventoryState.formIsService) {
+            OutlinedTextField(
+                value = inventoryState.formInitialStockInput,
+                onValueChange = onInitialStockChange,
+                enabled = !isSubmitting,
+                label = { Text("Stok Awal") },
+                placeholder = { Text("Contoh: 10") },
+                supportingText = {
+                    Text("Jika stok awal > 0, otomatis tercatat di Riwayat Mutasi Stok.")
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                shape = RoundedCornerShape(Dimens.radiusMd),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else if (isEdit && inventoryState.formIsService) {
+            Text(
+                text = "Catatan: Item bertipe Jasa tidak menggunakan stok gudang (stok otomatis diset 0).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // Kecocokan Tipe Motor (Multi-chip)
+        Column(verticalArrangement = Arrangement.spacedBy(Dimens.xs)) {
+            Text(
+                text = "Cocok untuk Tipe Motor",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                INVENTORY_VEHICLE_TYPE_OPTIONS.forEach { vehicleType ->
+                    val isSelected = inventoryState.formCompatibleVehicleTypes.any {
+                        it.equals(vehicleType, ignoreCase = true)
+                    }
+                    FilterChip(
+                        selected = isSelected,
+                        enabled = !isSubmitting,
+                        onClick = { onToggleCompatibleVehicleType(vehicleType) },
+                        label = {
+                            Text(
+                                text = vehicleType,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = inventoryState.formCompatibleModels,
+            onValueChange = onCompatibleModelsChange,
+            enabled = !isSubmitting,
+            label = { Text("Catatan Model Motor (Opsional)") },
+            placeholder = { Text("Misal: WR 155, CRF 150, KLX") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            shape = RoundedCornerShape(Dimens.radiusMd),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // Deskripsi Panjang Barang / Jasa (Multi-baris hingga 1.000 karakter)
+        OutlinedTextField(
+            value = inventoryState.formDescription,
+            onValueChange = onDescriptionChange,
+            enabled = !isSubmitting,
+            label = { Text("Deskripsi Barang / Jasa (Opsional)") },
+            placeholder = {
+                Text("Spesifikasi oli, kekentalan SAE, keunggulan, atau rincian pengerjaan jasa...")
+            },
+            supportingText = {
+                Text(
+                    "${inventoryState.formDescription.length} / ${InventoryUiState.MAX_DESCRIPTION_LENGTH} • Ditampilkan di katalog pengguna motor"
+                )
+            },
+            singleLine = false,
+            minLines = 3,
+            maxLines = 6,
+            shape = RoundedCornerShape(Dimens.radiusMd),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (!inventoryState.itemFormError.isNullOrBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(Dimens.radiusMd),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = inventoryState.itemFormError,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(Dimens.smMd),
+                )
+            }
+        }
+
+        HorizontalDivider()
+
+        Button(
+            onClick = onSubmit,
+            enabled = !isSubmitting,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = Dimens.minTouchTarget),
+            shape = RoundedCornerShape(Dimens.radiusMd),
+        ) {
+            if (isSubmitting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(Dimens.iconSm),
+                    strokeWidth = Dimens.strokeThin,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(modifier = Modifier.width(Dimens.sm))
+                Text("Menyimpan...", fontWeight = FontWeight.Bold)
+            } else {
+                Text(
+                    text = if (isEdit) "Simpan Perubahan" else "Simpan Barang / Jasa",
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        val editingItem = inventoryState.editingItem
+        if (isEdit && editingItem != null) {
+            OutlinedButton(
+                onClick = { onDeleteItem(editingItem) },
+                enabled = !isSubmitting && !inventoryState.isDeletingItem,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Dimens.minTouchTarget),
+                shape = RoundedCornerShape(Dimens.radiusMd),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(Dimens.iconSm),
+                )
+                Spacer(modifier = Modifier.width(Dimens.xs))
+                Text("Hapus Barang / Jasa", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteItemConfirmDialog(
+    target: InventoryItemDto,
+    isDeleting: Boolean,
+    errorMessage: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Hapus \"${target.name}\"?",
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Dimens.sm)) {
+                Text(
+                    text = "Barang akan dinonaktifkan dari daftar aktif, riwayat transaksi lama tetap aman.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(Dimens.radiusSm),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(Dimens.sm),
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isDeleting,
+            ) {
+                Text("Batal")
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !isDeleting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                Text(
+                    text = if (isDeleting) "Menghapus..." else "Ya, Hapus",
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+    )
 }
 
 @Composable

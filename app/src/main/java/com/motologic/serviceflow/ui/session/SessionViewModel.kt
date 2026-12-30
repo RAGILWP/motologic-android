@@ -16,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface SessionUiState {
@@ -51,6 +52,12 @@ sealed interface SessionUiState {
     ) : SessionUiState
 }
 
+data class RegisterWorkshopUiState(
+    val isSubmitting: Boolean = false,
+    val errorMessage: String? = null,
+    val infoMessage: String? = null,
+)
+
 class SessionViewModel(
     private val repository: SessionRepository,
 ) : ViewModel() {
@@ -58,10 +65,17 @@ class SessionViewModel(
     private val _uiState = MutableStateFlow<SessionUiState>(SessionUiState.Loading)
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
+    private val _registerUiState = MutableStateFlow(RegisterWorkshopUiState())
+    val registerUiState: StateFlow<RegisterWorkshopUiState> = _registerUiState.asStateFlow()
+
     private var loginJob: Job? = null
+    private var registerJob: Job? = null
     private var resolveContextJob: Job? = null
     private var inventoryJob: Job? = null
     private var logoutJob: Job? = null
+
+    // Mencegah observer sessionStatus memicu AccessDenied sebelum RPC register_new_workshop selesai
+    private var isRegisteringWorkshop: Boolean = false
 
     init {
         observeSessionStatus()
@@ -80,12 +94,14 @@ class SessionViewModel(
                 repository.observeSessionStatus().collect { status ->
                     when (status) {
                         is AuthSessionEvent.Initializing -> {
-                            if (_uiState.value !is SessionUiState.Authenticated) {
+                            if (_uiState.value !is SessionUiState.Authenticated && !isRegisteringWorkshop) {
                                 _uiState.value = SessionUiState.Loading
                             }
                         }
 
                         is AuthSessionEvent.Authenticated -> {
+                            if (isRegisteringWorkshop) return@collect
+
                             val user = status.user
                             if (user == null) {
                                 cancelActiveWorkJobs()
@@ -107,6 +123,7 @@ class SessionViewModel(
                         }
 
                         is AuthSessionEvent.NotAuthenticated -> {
+                            if (isRegisteringWorkshop) return@collect
                             cancelActiveWorkJobs()
                             val current = _uiState.value
                             // Jangan timpa pesan error login yang baru saja ditampilkan
@@ -143,6 +160,10 @@ class SessionViewModel(
                 )
             }
         }
+    }
+
+    fun clearRegisterMessages() {
+        _registerUiState.update { it.copy(errorMessage = null, infoMessage = null) }
     }
 
     fun retrySession() {
@@ -212,6 +233,96 @@ class SessionViewModel(
         }
     }
 
+    fun registerWorkshop(
+        workshopName: String,
+        ownerName: String,
+        address: String,
+        phone: String,
+        email: String,
+        password: String,
+        confirmPassword: String,
+    ) {
+        if (registerJob?.isActive == true || _registerUiState.value.isSubmitting) return
+
+        val trimmedWorkshop = workshopName.trim()
+        val trimmedOwner = ownerName.trim()
+        val trimmedAddress = address.trim()
+        val trimmedPhone = phone.trim()
+        val trimmedEmail = email.trim()
+
+        val validationError = validateRegisterInput(
+            workshopName = trimmedWorkshop,
+            ownerName = trimmedOwner,
+            phone = trimmedPhone,
+            email = trimmedEmail,
+            password = password,
+            confirmPassword = confirmPassword,
+        )
+        if (validationError != null) {
+            _registerUiState.value = RegisterWorkshopUiState(errorMessage = validationError)
+            return
+        }
+
+        if (!repository.isConfigured) {
+            _registerUiState.value = RegisterWorkshopUiState(
+                errorMessage = "Konfigurasi SUPABASE_URL / SUPABASE_ANON_KEY belum tersedia."
+            )
+            return
+        }
+
+        isRegisteringWorkshop = true
+        _registerUiState.value = RegisterWorkshopUiState(isSubmitting = true)
+
+        registerJob = viewModelScope.launch {
+            try {
+                repository.signUp(
+                    email = trimmedEmail,
+                    password = password,
+                    ownerName = trimmedOwner,
+                    phone = trimmedPhone,
+                )
+
+                val currentUser = repository.getCurrentUser()
+                if (currentUser == null) {
+                    // Supabase mengaktifkan konfirmasi email: sesi belum aktif setelah signUp
+                    isRegisteringWorkshop = false
+                    _registerUiState.value = RegisterWorkshopUiState(
+                        isSubmitting = false,
+                        infoMessage = "Pendaftaran akun untuk $trimmedEmail berhasil! Silakan verifikasi email Anda terlebih dahulu, lalu kembali ke halaman Masuk.",
+                    )
+                    return@launch
+                }
+
+                repository.registerNewWorkshop(
+                    workshopName = trimmedWorkshop,
+                    address = trimmedAddress,
+                    phone = trimmedPhone,
+                    ownerName = trimmedOwner,
+                )
+
+                isRegisteringWorkshop = false
+                _registerUiState.value = RegisterWorkshopUiState(isSubmitting = false)
+
+                startResolveWorkshopContext(
+                    userId = currentUser.id,
+                    userEmail = currentUser.email,
+                )
+            } catch (e: CancellationException) {
+                isRegisteringWorkshop = false
+                throw e
+            } catch (e: Exception) {
+                isRegisteringWorkshop = false
+                _registerUiState.value = RegisterWorkshopUiState(
+                    isSubmitting = false,
+                    errorMessage = ErrorMessageMapper.map(
+                        error = e,
+                        fallback = "Gagal mendaftarkan bengkel baru. Silakan periksa data Anda lalu coba lagi.",
+                    ),
+                )
+            }
+        }
+    }
+
     private fun startResolveWorkshopContext(userId: String, userEmail: String) {
         resolveContextJob?.cancel()
         inventoryJob?.cancel()
@@ -272,12 +383,19 @@ class SessionViewModel(
         }
     }
 
-    fun refreshInventory() {
+    fun refreshInventory(force: Boolean = false) {
         val current = _uiState.value as? SessionUiState.Authenticated ?: return
-        if (inventoryJob?.isActive == true || current.isInventoryLoading) return
+        if (!force && (inventoryJob?.isActive == true || current.isInventoryLoading)) return
 
         _uiState.value = current.copy(isInventoryLoading = true, inventoryError = null)
         startLoadInventory(current.workshopId)
+    }
+
+    fun removeInventoryItemLocally(itemId: String) {
+        val current = _uiState.value as? SessionUiState.Authenticated ?: return
+        _uiState.value = current.copy(
+            inventoryItems = current.inventoryItems.filterNot { it.id == itemId },
+        )
     }
 
     private fun startLoadInventory(workshopId: String) {
@@ -316,6 +434,7 @@ class SessionViewModel(
         if (logoutJob?.isActive == true) return
 
         cancelActiveWorkJobs()
+        _registerUiState.value = RegisterWorkshopUiState()
 
         when (val current = _uiState.value) {
             is SessionUiState.Authenticated -> {
@@ -337,8 +456,11 @@ class SessionViewModel(
     }
 
     private fun cancelActiveWorkJobs() {
+        isRegisteringWorkshop = false
         loginJob?.cancel()
         loginJob = null
+        registerJob?.cancel()
+        registerJob = null
         resolveContextJob?.cancel()
         resolveContextJob = null
         inventoryJob?.cancel()
@@ -346,6 +468,28 @@ class SessionViewModel(
     }
 
     companion object {
+        private val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+        private val PHONE_REGEX = Regex("^[0-9+\\-\\s]{8,20}$")
+
+        fun validateRegisterInput(
+            workshopName: String,
+            ownerName: String,
+            phone: String,
+            email: String,
+            password: String,
+            confirmPassword: String,
+        ): String? = when {
+            workshopName.length < 2 -> "Nama bengkel wajib diisi (minimal 2 karakter)."
+            ownerName.length < 2 -> "Nama pemilik wajib diisi (minimal 2 karakter)."
+            phone.isNotBlank() && !PHONE_REGEX.matches(phone) ->
+                "Format nomor WhatsApp tidak valid (8–20 digit)."
+            email.isBlank() -> "Email wajib diisi."
+            !EMAIL_REGEX.matches(email) -> "Format email tidak valid."
+            password.length < 6 -> "Password minimal terdiri dari 6 karakter."
+            password != confirmPassword -> "Konfirmasi password tidak cocok."
+            else -> null
+        }
+
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SessionViewModel(SupabaseSessionRepository())

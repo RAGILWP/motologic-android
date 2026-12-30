@@ -9,10 +9,14 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 data class AuthenticatedUser(
     val id: String,
@@ -31,6 +35,20 @@ interface SessionRepository {
     fun observeSessionStatus(): Flow<AuthSessionEvent>
     fun getCurrentUser(): AuthenticatedUser?
     suspend fun signIn(email: String, password: String): AuthenticatedUser
+    suspend fun signUp(
+        email: String,
+        password: String,
+        ownerName: String,
+        phone: String,
+    )
+
+    suspend fun registerNewWorkshop(
+        workshopName: String,
+        address: String,
+        phone: String,
+        ownerName: String,
+    ): String
+
     suspend fun getWorkshopMembership(profileId: String): WorkshopMemberDto?
     suspend fun getWorkshopName(workshopId: String): String?
     suspend fun getActiveInventory(workshopId: String): List<InventoryItemDto>
@@ -91,6 +109,51 @@ class SupabaseSessionRepository : SessionRepository {
         )
     }
 
+    override suspend fun signUp(
+        email: String,
+        password: String,
+        ownerName: String,
+        phone: String,
+    ) {
+        val client = SupabaseClientProvider.client
+        client.auth.signUpWith(Email) {
+            this.email = email
+            this.password = password
+            data = buildJsonObject {
+                put("full_name", ownerName)
+                put("phone", phone)
+            }
+        }
+    }
+
+    override suspend fun registerNewWorkshop(
+        workshopName: String,
+        address: String,
+        phone: String,
+        ownerName: String,
+    ): String {
+        val params = buildJsonObject {
+            put("p_workshop_name", workshopName)
+            put("p_address", address)
+            put("p_phone", phone)
+            put("p_owner_name", ownerName)
+        }
+
+        val result = SupabaseClientProvider.client.postgrest.rpc(
+            function = "register_new_workshop",
+            parameters = params,
+        )
+
+        val workshopId = runCatching { result.decodeAs<String>() }
+            .getOrElse { result.data.trim().trim('"') }
+
+        if (workshopId.isBlank()) {
+            throw IllegalStateException("Server tidak mengembalikan ID bengkel baru.")
+        }
+
+        return workshopId
+    }
+
     override suspend fun getWorkshopMembership(profileId: String): WorkshopMemberDto? {
         // Guardrail: kolom relasi user di public.workshop_members adalah profile_id
         return SupabaseClientProvider.client.from("workshop_members")
@@ -120,26 +183,72 @@ class SupabaseSessionRepository : SessionRepository {
     }
 
     override suspend fun getActiveInventory(workshopId: String): List<InventoryItemDto> {
-        return SupabaseClientProvider.client.from("inventory_items")
-            .select(
-                columns = Columns.list(
-                    "id",
-                    "item_code",
-                    "name",
-                    "stock_quantity",
-                    "sell_price",
-                    "is_service",
-                    "is_active",
-                )
-            ) {
-                filter {
-                    eq("workshop_id", workshopId)
-                    eq("is_active", true)
+        val fullColumns = Columns.list(
+            "id",
+            "item_code",
+            "name",
+            "stock_quantity",
+            "sell_price",
+            "is_service",
+            "is_active",
+            "compatible_vehicle_types",
+            "compatible_models",
+            "description",
+        )
+        val compatOnlyColumns = Columns.list(
+            "id",
+            "item_code",
+            "name",
+            "stock_quantity",
+            "sell_price",
+            "is_service",
+            "is_active",
+            "compatible_vehicle_types",
+            "compatible_models",
+        )
+        val legacyColumns = Columns.list(
+            "id",
+            "item_code",
+            "name",
+            "stock_quantity",
+            "sell_price",
+            "is_service",
+            "is_active",
+        )
+
+        suspend fun queryWith(columns: Columns): List<InventoryItemDto> =
+            SupabaseClientProvider.client.from("inventory_items")
+                .select(columns = columns) {
+                    filter {
+                        eq("workshop_id", workshopId)
+                        eq("is_active", true)
+                    }
+                    order(column = "name", order = Order.ASCENDING)
                 }
-                order(column = "name", order = Order.ASCENDING)
+                .decodeList<InventoryItemDto>()
+                .toList()
+
+        val candidates = listOf(fullColumns, compatOnlyColumns, legacyColumns)
+        var lastError: Exception? = null
+        for (cols in candidates) {
+            try {
+                return queryWith(cols)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty().lowercase()
+                val isMissingColumn = msg.contains("pgrst204") ||
+                    msg.contains("42703") ||
+                    msg.contains("schema cache") ||
+                    msg.contains("column") ||
+                    msg.contains("compatible_vehicle_types") ||
+                    msg.contains("compatible_models") ||
+                    msg.contains("description")
+                if (!isMissingColumn) throw e
+                lastError = e
             }
-            .decodeList<InventoryItemDto>()
-            .toList()
+        }
+        throw lastError ?: IllegalStateException("Gagal memuat daftar stok barang.")
     }
 
     override suspend fun signOutSafely() {
